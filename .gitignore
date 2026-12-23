@@ -9,3 +9,4 @@ __pycache__/
 /extract.py
 /supplemental_models.json
 /manual_images.json
+/label_fixes.json
