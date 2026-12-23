@@ -24,6 +24,30 @@ for r in data:
     r["avaStatus"] = ""          # ditto ("OVER AVA" etc.)
     r["reference"] = None
 
+# Saved CSV/JSON files refer to models by id, so an id that has ever been
+# published must stay in the catalog or be mapped to its replacement in
+# id_aliases.js. Checked before anything in docs/ is touched.
+LEDGER = ROOT / "published_ids.json"
+ledger = json.loads(LEDGER.read_text(encoding="utf-8")) if LEDGER.exists() else {}
+aliases = json.loads(re.search(r"const ID_ALIASES = (\{.*\});", (ROOT / "id_aliases.js").read_text(encoding="utf-8"), re.S).group(1))
+ids = [r["id"] for r in data]
+current = set(ids)
+problems = [f"duplicate id: {i}" for i in sorted(current) if ids.count(i) > 1]
+problems += [f"published id missing: {i} ({ledger[i]})" for i in ledger if i not in current and i not in aliases]
+problems += [f"alias target not in catalog: {a} -> {b}" for a, b in aliases.items() if b not in current]
+problems += [f"alias would hide a live model: {a}" for a in aliases if a in current]
+if problems:
+    print("BUILD STOPPED - old CSV files would no longer match:")
+    print("\n".join("  " + p for p in problems))
+    print("Restore the id, or map it in id_aliases.js as \"OLD-ID\": \"NEW-ID\".")
+    sys.exit(1)
+for r in data:
+    label = f"{r['unit']} | {r['sculpt'] or ''}"
+    if ledger.get(r["id"], label) != label:
+        print(f"CHECK: {r['id']} was '{ledger[r['id']]}', now '{label}' - must still be the same sculpt")
+    ledger[r["id"]] = label
+LEDGER.write_text(json.dumps(ledger, ensure_ascii=False, indent=0, sort_keys=True) + "\n", encoding="utf-8")
+
 if OUT.exists():
     shutil.rmtree(OUT)
 OUT.mkdir()
@@ -31,7 +55,7 @@ OUT.mkdir()
     "const CATALOG_DATA = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n",
     encoding="utf-8",
 )
-for f in ("index.html", "app.js", "style.css"):
+for f in ("index.html", "app.js", "id_aliases.js", "style.css"):
     shutil.copy(ROOT / f, OUT / f)
 shutil.copytree(ROOT / "images", OUT / "images")
 (OUT / ".nojekyll").write_text("")

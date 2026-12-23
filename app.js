@@ -16,11 +16,27 @@ function loadBool(key, fallback) {
   return v === null ? fallback : v === "true";
 }
 
-let state = loadJson(STATE_KEY, {});
+// Old id -> current id, for models whose id changed after it was published.
+const ALIASES = typeof ID_ALIASES === "undefined" ? {} : ID_ALIASES;
+function currentId(id) {
+  return Object.prototype.hasOwnProperty.call(ALIASES, id) ? ALIASES[id] : id;
+}
+// If an old and a current row land on the same id, keep the larger quantity
+// rather than adding them, so duplicates are never counted twice.
+function migrateIds(map) {
+  const out = {};
+  Object.keys(map).forEach(id => {
+    const to = currentId(id);
+    if (!out[to] || (map[id].qty || 0) > (out[to].qty || 0)) out[to] = map[id];
+  });
+  return out;
+}
+
+let state = migrateIds(loadJson(STATE_KEY, {}));
 let customEntries = loadJson(CUSTOM_KEY, []);
 let showAva = loadBool(SHOW_AVA_KEY, true);
 let hideMercGuests = loadBool(HIDE_MERC_KEY, false);
-let fieldOverrides = loadJson(OVERRIDES_KEY, {});
+let fieldOverrides = migrateIds(loadJson(OVERRIDES_KEY, {}));
 let DATA = [];
 
 function saveState() {
@@ -510,9 +526,9 @@ function cleanState(st) {
 }
 
 function applyImport(nextState, nextCustom, nextOverrides) {
-  state = nextState;
+  state = migrateIds(nextState);
   if (nextCustom) customEntries = nextCustom;
-  if (nextOverrides) fieldOverrides = nextOverrides;
+  if (nextOverrides) fieldOverrides = migrateIds(nextOverrides);
   saveState(); saveCustom(); saveOverrides();
   rebuildData(); refreshChips(); route();
 }
@@ -521,22 +537,28 @@ function importCsv(text) {
   const rows = parseCsv(text);
   const head = (rows.shift() || []).map(h => h.trim().toLowerCase());
   const iId = head.indexOf("id"), iQty = head.indexOf("qty"), iPainted = head.indexOf("painted");
+  const iUnit = head.indexOf("unit"), iSculpt = head.indexOf("sculpt");
   if (iId < 0 || iQty < 0) throw new Error("CSV needs at least 'id' and 'qty' columns");
   const known = new Set(DATA.map(r => r.id));
   const next = {};
+  const skipped = []; // owned rows this catalog has no model for
   let matched = 0;
   rows.forEach(r => {
     const id = (r[iId] || "").trim();
-    if (!known.has(id)) return;
-    matched++;
     const qty = Math.max(0, parseFloat(r[iQty]) || 0);
+    if (!known.has(currentId(id))) {
+      if (qty > 0) skipped.push(`${[r[iUnit], r[iSculpt]].filter(Boolean).join(" - ") || id} (qty ${qty})`);
+      return;
+    }
+    matched++;
     const painted = iPainted >= 0 ? (r[iPainted] || "").trim() : "";
     next[id] = { have: qty > 0, qty, painted: PAINTED_VALUES.includes(painted) ? painted : "Unpainted" };
   });
   if (!matched) throw new Error("No rows in that CSV matched this catalog");
   // CSV only carries ownership; keep custom models and edits as they are.
-  applyImport(next, null, null);
-  return matched;
+  // Models the file doesn't list (added after it was saved) keep their progress.
+  applyImport(Object.assign({}, state, migrateIds(next)), null, null);
+  return { matched, skipped };
 }
 
 document.getElementById("importInput").addEventListener("change", e => {
@@ -547,8 +569,14 @@ document.getElementById("importInput").addEventListener("change", e => {
     try {
       const text = String(reader.result);
       if (/\.csv$/i.test(file.name) || !/^\s*[\[{]/.test(text)) {
-        const n = importCsv(text);
-        alert(`Imported ${n} rows from CSV.`);
+        const { matched, skipped } = importCsv(text);
+        let msg = `Imported ${matched} rows from CSV. Models not listed in the file were left as they were.`;
+        if (skipped.length) {
+          msg += `\n\n${skipped.length} owned row(s) are not in this catalog and were skipped:\n` +
+            skipped.slice(0, 15).join("\n") + (skipped.length > 15 ? `\n...and ${skipped.length - 15} more` : "") +
+            "\n\nKeep the CSV file. If these are models you added yourself, use the JSON backup to restore them.";
+        }
+        alert(msg);
       } else {
         const payload = JSON.parse(text);
         if (payload && (payload.state || payload.custom || payload.overrides)) {

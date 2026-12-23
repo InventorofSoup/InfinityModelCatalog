@@ -19,3 +19,7 @@ like something removed, please open an issue and it will be taken down promptly.
 
 The private catalog is generated locally from a source spreadsheet; `python build_public.py` writes the
 public copy to `docs/` with all personal collection data blanked. GitHub Pages serves the `docs/` folder.
+
+Saved CSV and JSON files match models by `id`, so **never change, reuse or drop a published id**. New models get
+new ids. If an id really must change, map it in `id_aliases.js` (`{"OLD-ID": "NEW-ID"}`) and old files keep
+working. The build records every published id in `published_ids.json` and stops if one goes missing.
