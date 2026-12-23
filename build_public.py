@@ -57,7 +57,9 @@ OUT.mkdir()
 )
 for f in ("index.html", "app.js", "id_aliases.js", "style.css"):
     shutil.copy(ROOT / f, OUT / f)
-shutil.copytree(ROOT / "images", OUT / "images")
+(OUT / "images").mkdir()
+for name in {r["image"] for r in data if r["image"]}:   # only photos in use
+    shutil.copy(ROOT / name, OUT / name)
 (OUT / ".nojekyll").write_text("")
 
 leaks = sum(1 for r in data if r["qty"] or r["have"] or r["ownedUnitTotal"])
